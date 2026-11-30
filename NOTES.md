@@ -1,5 +1,54 @@
 ﻿# Engineering notes: PensionPal
 
+## D11 - Token-aware chunking
+<!-- chunks:start -->
+
+Measured offline against the local EPFO corpus (110 source files; 53 parsed, 1,027 pages; 57 PDFs had no text layer). Counts below include leaf chunks only, use whitespace-token counts, define tiny as under 100 tokens, oversized as over 400, and count duplicate SHA-256 values beyond the first occurrence.
+
+| Strategy | Chunks | Median | p10 | p90 | Min | Max | Tiny | Oversized | Duplicates |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| fixed | 755 | 400.0 | 400.0 | 400.0 | 62 | 400 | 8 | 0 | 1 |
+| structure | 1,659 | 107.0 | 32.0 | 338.2 | 1 | 400 | 749 | 0 | 25 |
+
+#### Token histogram
+
+| Tokens | Fixed | Structure |
+|---|---:|---:|
+| 0-49 | 0 | 232 |
+| 50-99 | 8 | 517 |
+| 100-199 | 19 | 497 |
+| 200-299 | 7 | 166 |
+| 300-400 | 721 | 247 |
+| >400 | 0 | 0 |
+
+#### Ten reproducible spot checks (seed 11)
+
+**Fixed**
+
+1. `eo-aao-2022batch-circulardated-17042025-b42dcbcd.pdf`, pages 61-63, 400 tokens; heading path `4. INDUCTION COURSE-COURSE OBJECTIVE > OPEN HOUSE FOR QUESTIONS AND`. Excerpt: schedule sessions on exemption conditions, returns, grievance handling and inspections.
+2. `finalrevisedorder-telengana-73ddd059.pdf`, pages 8-10, 400 tokens; heading path `Annexure-I (Banjara Hills) > Pin > Proposed RO`. Excerpt: locality, district, PIN, establishment/member counts and proposed regional offices.
+3. `eo-aao-2022batch-circulardated-17042025-b42dcbcd.pdf`, pages 82-84, 400 tokens; heading path `4. INDUCTION COURSE-COURSE OBJECTIVE > OPEN HOUSE FOR QUESTIONS`. Excerpt: sessions on the Unified Employer Portal and Shram Suvidha Portal.
+4. `eo-aao-2022batch-circulardated-17042025-b42dcbcd.pdf`, pages 58-61, 400 tokens; heading path `4. INDUCTION COURSE-COURSE OBJECTIVE > -Protection of Whistle Blower`. Excerpt: a course agenda with claims processing, procurement, breaks and weekend activities.
+5. `eps-scheme-e4deea56.html`, pages 19-20, 400 tokens; no page-start heading path. Excerpt: Regional Committee duties, annual reports, application of EPF provisions and exemption from the Pension Scheme.
+
+**Structure-aware**
+
+1. `employees-provident-funds-scheme-445662a2.html`, page 71, 100 tokens; `CHAPTER IX > MISCELLANEOUS > 78. Power to issue directions`. Excerpt: Central Government directions for scheme implementation and payment of accumulations.
+2. `eps-scheme-e4deea56.html`, page 16, 155 tokens; no heading path. Excerpt: employers ask new employees about prior membership and the Scheme Certificate.
+3. `transferpolicy-commissionercadrefinal-1-408560f4.pdf`, page 9, 93 tokens; `Transfer Policy for Commissioners’ Cadre in EPFO 2025 > 6. Rules & Principles governing transfers in AGT > 6.10. DeputaƟon`. Excerpt: eligibility and purposes of external and internal deputation.
+4. `eo-aao-2022batch-circulardated-17042025-b42dcbcd.pdf`, page 10, 5 tokens; `LIST OF TRAINEES > EID > Name`. Extracted text: `### EID / ### Name / of` (a noisy table fragment).
+5. `employees-provident-funds-scheme-445662a2.html`, page 71, 64 tokens; `CHAPTER IX > MISCELLANEOUS > 77. Conduct of business of the Central Board`. Excerpt: Board orders and instruments must be authenticated; contracts are executed on the Board’s behalf.
+
+<!-- chunks:end -->
+
+#### PF transfer question comparison
+
+For “How do I transfer PF from my old employer to the new one?”, the FAQ source is `faq-transfer-claim-f1982656.pdf`. Fixed produced a 400-token chunk spanning pages 2-6: it contains the Q.5 online steps (log in with UAN/password, use Online Services, choose “One Member – One EPF Account (Transfer Request)”, select an attesting employer and submit the OTP) but also includes Q.4 prerequisites and Q.6/Q.7 material. Structure-aware produced a focused 132-token Q.5 chunk on pages 2-4 with heading path `FREQUENTLY ASKED QUESTIONS > Transfer Claims for Employees > Q.5: What is the process of ONLINE PF transfer?`, followed by a separate page-5 chunk containing Step 6/OTP and neighboring questions. The PDF’s extracted table layout is imperfect in both outputs, but the structure-aware title and tighter question boundary make the procedure easier to retrieve with relevant context.
+
+**Selected strategy: `structure`, with 400 tokens per child chunk.** Its small-chunk rate is a measurable drawback (749/1,659 under 100 tokens), but it keeps the PF procedure attached to its question heading and isolates it from adjacent FAQ answers; fixed yielded only 8 tiny chunks but routinely combines unrelated sections into full 400-token windows. Parent sections are capped at approximately 1,200 tokens.
+
+**Issue encountered and fix:** the first structure pass emitted heading-only chunks. On this same corpus it produced 8,492 chunks (median 5 tokens; 7,771 tiny; 2,772 duplicate hashes). Heading text is now attached to the following content block and adjacent compatible tiny units merge; the final structure pass measured 1,659 chunks (median 107; 749 tiny; 25 duplicates).
+
 ## D07 - Parsing my corpus
 - Files in the current source manifest: 110 downloaded; 53 parsed; 57 circular PDFs have no extractable text; 1,027 page rows in Postgres.
 - Parsing coverage: 48% of downloaded files (53 / 110); all 100 new circular files were downloaded successfully.

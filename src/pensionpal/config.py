@@ -1,8 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from pensionpal.db.url import to_asyncpg_url
@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     local_embedding_cache_dir: Path = Path.home() / ".cache" / "pensionpal-fastembed"
     local_embedding_threads: int = 2
     local_embedding_token_limit: int = 120
+    chunk_strategy: Literal["fixed", "structure"] = "structure"
+    chunk_tokens: int = 400
+    chunk_overlap: int = 60
     chunk_max_chars: int = 2000
     chunk_overlap_chars: int = 200
     retrieval_limit: int = 5
@@ -63,6 +66,21 @@ class Settings(BaseSettings):
     @classmethod
     def _fix_db_url(cls, v: str) -> str:
         return to_asyncpg_url(v)
+
+    @field_validator("chunk_tokens")
+    @classmethod
+    def _positive_chunk_tokens(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("chunk_tokens must be positive")
+        return value
+
+    @model_validator(mode="after")
+    def _valid_chunk_overlap(self) -> Self:
+        if self.chunk_overlap < 0 or self.chunk_overlap >= self.chunk_tokens:
+            raise ValueError(
+                "chunk_overlap must be non-negative and smaller than chunk_tokens"
+            )
+        return self
 
 
 @lru_cache

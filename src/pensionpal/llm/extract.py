@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from pensionpal.core.logging_config import request_id_var
+from pensionpal.db.chunks import ChunkRepository
 from pensionpal.db.models import Document, Page
 from pensionpal.llm.gateway import LLMGateway, LLMUnavailable
 
@@ -137,6 +138,8 @@ async def save(
     else:
         fields = result.record.model_dump(mode="json")
     document.metadata_ = {**document.metadata_, **fields, "extract": note}
+    if result.record is not None:
+        await ChunkRepository(session).refresh_metadata(document.id)
     await session.commit()
 
 
