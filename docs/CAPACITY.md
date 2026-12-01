@@ -78,20 +78,21 @@ Current cache counts are:
 
 | Model | Dimensions | Cached vectors | Raw vector bytes (approx.) | Status |
 |---|---:|---:|---:|---|
-| `gemini-embedding-001` | 768 | 96 / 1,847 | 0.29 MB | Partial; 1,751 missing after HTTP 429 quota exhaustion |
+| `gemini-embedding-001` | 768 | 304 / 1,847 | 0.93 MB | Partial; 1,543 missing after HTTP 429 quota exhaustion |
 | `BAAI/bge-small-en-v1.5` | 384 | 1,847 / 1,847 | 2.83 MB | Complete |
 | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 384 | 1,847 / 1,847 | 2.83 MB | Complete |
 
 These are raw float32 vector-size estimates (`count × dimensions × 4`), not
 measured PostgreSQL table sizes; row, text, and index overhead is additional.
-All Gemini entries were checked for matching source hashes, finite values,
+All 304 Gemini entries were checked for matching source hashes, finite values,
 expected dimensions, and unit norm. Gemini backfill resumes with
 `uv run python scripts/embed_corpus.py` after checking the project quota in AI
 Studio; the script skips the existing cache. The current chat fallback first
 uses the configured BGE cache model, with the MiniLM local index as fallback if
 the BGE cache is incomplete.
 
-PostgreSQL integration tests remain blocked: the local PostgreSQL 18/19
-installations have no pgvector server extension, and no dedicated test
-credentials/database are configured. Do not use the application database as a
-test target.
+PostgreSQL integration tests have not run. The dedicated test database was
+confirmed available, but `TEST_DATABASE_URL` was absent from the process
+environment and ignored `.env`. The local PostgreSQL 18/19 installations lack
+the pgvector server extension. Do not use the application database as a test
+target.

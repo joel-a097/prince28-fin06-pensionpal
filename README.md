@@ -108,7 +108,7 @@ The corpus embedder is restartable: a repeated run skips hashes already cached
 for that model and dimension. The comparison script reads
 `eval/retrieval_set.jsonl`, reports Hit@5 and MRR, and records the model table in
 `NOTES.md`; `vector_capacity.py` scales measured database chunks to the target
-in `docs/CAPACITY.md`. The recorded Gemini backfill is partial (96 of 1,847
+in `docs/CAPACITY.md`. The recorded Gemini backfill is partial (304 of 1,847
 unique texts) because the provider returned HTTP 429 for exhausted quota. Do not
 expect Gemini retrieval to activate until its cache covers all searchable
 chunks; chat falls back to the configured local serving index in the meantime.

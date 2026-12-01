@@ -56,19 +56,27 @@ Measured offline against the local EPFO corpus (110 source files; 53 parsed, 1,0
 - Gemini `gemini-embedding-001` smoke run (`--limit 32`): embedded 32 vectors in
   2 requests, estimated 12,447 tokens, in 11 seconds. The repeat run embedded 0
   vectors and made 0 requests; all 32 were cache hits.
-- The resumable full Gemini run saved 64 more vectors before the provider returned
-  HTTP 429 for exhausted quota. There are 96 cached Gemini vectors of 1,847
-  unique eligible texts; the remaining corpus was not retried.
-- Revalidated all 96 Gemini cache entries against their source-text SHA-256,
+- The initial resumable full Gemini run saved 64 more vectors after the 32-vector
+  smoke test, then stopped on HTTP 429; that run's cache count was 96.
+- On 2026-12-01, resumed the backfill after the database connection recovered.
+  The first attempt ended with `AdminShutdown` during the initial database read,
+  before any embedding request; a fresh connectivity check then succeeded.
+  Thirteen additional batches (208 vectors) committed before Gemini again
+  returned HTTP 429: “You exceeded your current quota, please check your plan
+  and billing details.” Current cache count is 304/1,847; 1,543 texts remain.
+  No further API retries were made.
+- Revalidated all 304 Gemini cache entries against their source-text SHA-256,
   configured model and 768 dimensions; each vector is finite and unit-normalized.
-  Exactly 1,751 unique texts remain uncached. Cache commits are per batch, and
+  Exactly 1,543 unique texts remain uncached. Cache commits are per batch, and
   resume only requests missing hashes. The 429 response had no `Retry-After` or
   Google `RetryInfo` delay, so automatic retries stop rather than repeatedly
   spending quota. For transient responses, retries honor provider delay guidance
   and use bounded exponential backoff with jitter.
 - Gemini quota is project/tier dependent. Google documents that quotas can reset
   daily at midnight Pacific, but that is not a guaranteed retry time for this
-  project's 429; check the current project limits in AI Studio before resuming.
+  project's 429. A retry was attempted after the user confirmed quota
+  availability, but the provider still rejected it; check the actual project
+  limits and billing status in AI Studio before resuming.
   See Google's [Gemini API rate-limit documentation](https://ai.google.dev/gemini-api/docs/rate-limits).
   A second API key in the same project does not itself increase project quota.
   Resume command after a legitimate quota window is available:
@@ -98,10 +106,11 @@ Measured offline against the local EPFO corpus (110 source files; 53 parsed, 1,0
   services listening on ports 5432 and 5433. Both require SCRAM authentication,
   but neither installation has `vector.control` or `vector.dll` for pgvector.
   The documented `app:app` connection to port 5433 failed authentication.
-  Docker is unavailable, no safe dedicated test credentials/database are
-  configured, and no integration test was run against the application database.
-  The test fixture needs a separate pgvector-enabled server and a test-only
-  role with `CREATEDB`; its session fixture creates and drops a random database.
+  Docker is unavailable. Although a dedicated test database was confirmed
+  available, `TEST_DATABASE_URL` was absent from the process environment and
+  ignored `.env`, so no integration tests ran. The fixture still requires a
+  pgvector-enabled server and test-only `CREATEDB` role; it creates and drops a
+  random database. The application database was not used for integration tests.
 - Serving configuration is Gemini only when the entire selected chunk set has
   compatible cached vectors; otherwise it tries the configured local cached
   model (`LOCAL_CACHE_EMBEDDING_MODEL`, BGE by default), then the legacy MiniLM

@@ -14,7 +14,7 @@ USD/INR 95, not a provider quote.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 384 | 44% | 0.30 | 1,847 | 2.8 MB | 178 ms/question | 0.659 | 0.471 | INR 0.00 |
 | `BAAI/bge-small-en-v1.5` | 384 | 56% | 0.39 | 1,847 | 2.8 MB | 51 ms/question | 0.798 | 0.714 | INR 0.00 |
-| `gemini-embedding-001` | 768 | Not measured | Not measured | 96 / 1,847 | 0.29 MB raw, partial | Not measured | Not measured | Not measured | Full corpus estimate: ~INR 5.95 |
+| `gemini-embedding-001` | 768 | Not measured | Not measured | 304 / 1,847 | 0.93 MB raw, partial | Not measured | Not measured | Not measured | Full corpus estimate: ~INR 5.95 |
 
 The two local models were evaluated on the full corpus and all ten questions.
 BGE ranked first among the locally evaluated models by Hit@5 and MRR, with the
@@ -24,11 +24,12 @@ unanswerable question is safe to answer: its best BGE cosine score was 0.714,
 and the lowest answerable best score was 0.775. For MiniLM those scores were
 0.471 and 0.610.
 
-Gemini comparison is incomplete. The resumable corpus operation has valid cache
-entries for 96 of 1,847 unique chunk texts; the remaining 1,751 were not
+Gemini comparison is incomplete. The resumable corpus operation has 304 valid
+cache entries for 1,847 unique chunk texts; the remaining 1,543 were not
 embedded because Gemini returned HTTP 429 quota exceeded without a
-`Retry-After` header or Google `RetryInfo` delay. No Gemini retrieval metrics,
-query latency, or model ranking are claimed. Its cost estimate uses the
+`Retry-After` header or Google `RetryInfo` delay, even after quota availability
+was confirmed by the user. No Gemini retrieval metrics, query latency, or model
+ranking are claimed. Its cost estimate uses the
 measured 313,294 whitespace-counted chunk tokens and configured planning price;
 the provider tokenizer and current project billing/quota were not measured.
 
