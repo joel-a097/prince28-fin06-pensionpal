@@ -19,7 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, REAL
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # Predictable constraint names, so migrations can drop them later.
@@ -190,6 +190,28 @@ class LocalDocumentChunk(Base):
     )
 
     document: Mapped[Document] = relationship()
+
+
+class EmbeddingCache(Base):
+    """A model-specific vector for chunk text, reusable across documents."""
+
+    __tablename__ = "embedding_cache"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model: Mapped[str] = mapped_column(String(120), primary_key=True)
+    dims: Mapped[int] = mapped_column(Integer, primary_key=True)
+    vector: Mapped[list[float]] = mapped_column(ARRAY(REAL))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint("dims > 0", name="dims_positive"),
+        CheckConstraint(
+            "cardinality(vector) = dims",
+            name="vector_matches_dims",
+        ),
+    )
 
 
 class ParseFailure(Base):

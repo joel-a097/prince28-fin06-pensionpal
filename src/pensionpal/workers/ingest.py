@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import re
 import tempfile
 import time
@@ -19,6 +20,7 @@ from sqlalchemy import and_, func, or_, select, update
 from pensionpal.db.chunks import ChunkRepository
 from pensionpal.db.models import Document, IngestItem
 from pensionpal.ingest.chunk import chunk_fixed, chunk_structure
+from pensionpal.ingest.embed import embed_chunks
 from pensionpal.ingest.fetch import RETRYABLE, HostGate, Robots, Source, fetch_one
 from pensionpal.ingest.local_indexing import index_local_document
 from pensionpal.ingest.parse import (
@@ -28,6 +30,7 @@ from pensionpal.ingest.parse import (
     parse_pdf_pypdf,
 )
 from pensionpal.ingest.store import lock_document_keys, save_failure, save_parsed
+from pensionpal.llm.embeddings import EmbeddingError
 from pensionpal.llm.extract import document_text, extract, save
 
 logger = logging.getLogger("pensionpal.worker")
@@ -36,6 +39,19 @@ GITHUB_BLOB = re.compile(r"^https://github\.com/([^/]+/[^/]+)/blob/[^/]+/(.+)$")
 
 class Permanent(Exception):
     """An error that will not be fixed by retrying the same input."""
+
+
+def _permanent_embedding_error(error: EmbeddingError) -> bool:
+    return error.status in {400, 401, 403, 404} or (
+        error.quota_exhausted and error.retry_after is None
+    )
+
+
+def _retry_defer(error: Exception, attempt: int) -> int:
+    delay = attempt * 30
+    if isinstance(error, EmbeddingError) and error.retry_after is not None:
+        delay = max(delay, math.ceil(error.retry_after))
+    return delay
 
 
 def plan(
@@ -232,6 +248,23 @@ async def process(ctx: dict, item_id: int) -> tuple[str, int]:
                 raise ValueError(f"unknown chunking strategy: {strategy}")
             await repository.replace(doc_id, strategy, chunks)
 
+    cache_embedder = ctx.get("cache_embedder")
+    if cache_embedder is not None:
+        try:
+            async with ctx["sessionmaker"]() as session:
+                await embed_chunks(
+                    session,
+                    cache_embedder,
+                    strategy,
+                    batch_size=getattr(ctx["settings"], "embedding_batch_size", 16),
+                    pace=ctx.get("embedding_pace"),
+                    document_id=doc_id,
+                )
+        except EmbeddingError as error:
+            if _permanent_embedding_error(error):
+                raise Permanent(f"embedding: {error}") from error
+            raise
+
     embedder = ctx.get("embedder")
     if embedder is not None and embedder.configured:
         await index_local_document(
@@ -333,7 +366,7 @@ async def ingest_document(ctx: dict, item_id: int) -> str:
                 item.status, item.error = "queued", f"try {attempt} failed: {detail}"
                 await session.commit()
             logger.warning("item %s will be retried: %s", item_id, detail)
-            raise Retry(defer=attempt * 30) from error
+            raise Retry(defer=_retry_defer(error, attempt)) from error
         detail = f"gave up after {attempt} tries: {detail}"
     else:
         detail = ""

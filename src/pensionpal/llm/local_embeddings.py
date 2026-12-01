@@ -26,6 +26,7 @@ class LocalFastEmbedder:
         if threads < 1:
             raise ValueError("threads must be positive")
         self.model = model
+        self.dims = LOCAL_EMBEDDING_DIMENSIONS
         self.cache_dir = cache_dir
         self.threads = threads
         self._model: TextEmbedding | None = None
@@ -64,8 +65,15 @@ class LocalFastEmbedder:
     async def embed_query(self, text: str) -> list[float]:
         if not text.strip():
             raise ValueError("embedding input cannot be empty")
-        vectors = await asyncio.to_thread(self._embed_queries, [text])
+        vectors = await self.embed_queries([text])
         return vectors[0]
+
+    async def embed_queries(self, texts: Sequence[str]) -> list[list[float]]:
+        if any(not text.strip() for text in texts):
+            raise ValueError("embedding input cannot be empty")
+        if not texts:
+            return []
+        return await asyncio.to_thread(self._embed_queries, list(texts))
 
     def _embed_passages(self, texts: list[str]) -> list[list[float]]:
         try:
