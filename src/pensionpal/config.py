@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     local_embedding_model: str = (
         "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     )
+    local_cache_embedding_model: str = "BAAI/bge-small-en-v1.5"
     local_embedding_cache_dir: Path = Path.home() / ".cache" / "pensionpal-fastembed"
     local_embedding_threads: int = 2
     local_embedding_token_limit: int = 120

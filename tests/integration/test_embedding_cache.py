@@ -7,7 +7,7 @@ from pensionpal.db.models import Chunk, Document, EmbeddingCache
 from pensionpal.db.session import make_engine, make_sessionmaker
 from pensionpal.ingest.embed import FakeEmbedder, cache_counts, embed_chunks
 from pensionpal.services.retrieval import (
-    CachedGeminiRetriever,
+    CachedVectorRetriever,
     EmbeddingCacheIncomplete,
 )
 
@@ -64,14 +64,14 @@ async def test_cache_deduplicates_text_and_separates_models(database_url):
     assert separate["embedded"] == 1
     assert {row.model for row in rows} == {"fake-a", "fake-b"}
 
-    retriever = CachedGeminiRetriever(
+    retriever = CachedVectorRetriever(
         sessions, FakeEmbedder(model="fake-a", dims=8), strategy="structure"
     )
     evidence = await retriever.retrieve("Transfer a provident account")
     assert len(evidence) == 2
     assert {item.title for item in evidence} == {"Test document 0", "Test document 1"}
 
-    incompatible = CachedGeminiRetriever(
+    incompatible = CachedVectorRetriever(
         sessions, FakeEmbedder(model="fake-a", dims=4), strategy="structure"
     )
     with pytest.raises(EmbeddingCacheIncomplete):

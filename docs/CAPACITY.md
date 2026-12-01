@@ -87,9 +87,9 @@ measured PostgreSQL table sizes; row, text, and index overhead is additional.
 All Gemini entries were checked for matching source hashes, finite values,
 expected dimensions, and unit norm. Gemini backfill resumes with
 `uv run python scripts/embed_corpus.py` after checking the project quota in AI
-Studio; the script skips the existing cache. The current chat fallback index is
-the configured MiniLM model. The offline comparison favored BGE, but its cache
-vectors are not a substitute for building the separate local serving index.
+Studio; the script skips the existing cache. The current chat fallback first
+uses the configured BGE cache model, with the MiniLM local index as fallback if
+the BGE cache is incomplete.
 
 PostgreSQL integration tests remain blocked: the local PostgreSQL 18/19
 installations have no pgvector server extension, and no dedicated test

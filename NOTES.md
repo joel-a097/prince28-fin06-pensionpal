@@ -102,18 +102,18 @@ Measured offline against the local EPFO corpus (110 source files; 53 parsed, 1,0
   configured, and no integration test was run against the application database.
   The test fixture needs a separate pgvector-enabled server and a test-only
   role with `CREATEDB`; its session fixture creates and drops a random database.
-- Serving configuration is verified as Gemini (only when the entire selected
-  chunk set has compatible cached vectors) with the configured local MiniLM
-  index as fallback. The cache and both retrievers filter by exact model, with
-  Gemini also filtering dimensions. The local evaluation winner is BGE, but the
-  active serving index contains MiniLM vectors; do not switch serving to BGE
-  until its separate local index has been built and checked.
+- Serving configuration is Gemini only when the entire selected chunk set has
+  compatible cached vectors; otherwise it tries the configured local cached
+  model (`LOCAL_CACHE_EMBEDDING_MODEL`, BGE by default), then the legacy MiniLM
+  index if the BGE cache is incomplete. Each retriever filters by exact model,
+  and cached retrieval also filters dimensions and verifies cache completeness.
 - Exercised the actual local serving retriever with live queries and no Gemini
-  calls. EPS eligibility returned the expected EPFO annual report (page 37).
-  The PF-transfer query instead ranked an unrelated administrative transfer
-  circular first, and the balance/withdrawal query returned general FAQ and
-  contribution passages rather than a precise answer. The retrieval path is
-  operational and model-compatible, but relevance remains a known limitation.
+  calls. MiniLM's EPS result was relevant, but it ranked an unrelated transfer
+  circular for PF transfer and general FAQ/contribution passages for balance.
+  BGE cache retrieval returned the expected EPFO annual report (page 37) for
+  EPS, the Transfer Claims FAQ for PF transfer, and EPFO FAQ passages for
+  balance/withdrawal. BGE is now the configured local cache fallback; ranking
+  relevance still requires ongoing evaluation.
 - The first `--show` comparison stopped on a corpus quotation mark that Windows'
   legacy console encoding could not print. Configured UTF-8/replacement-safe
   stdout and reran the comparison entirely from cached vectors.

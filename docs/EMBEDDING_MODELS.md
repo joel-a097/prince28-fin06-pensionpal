@@ -35,21 +35,19 @@ the provider tokenizer and current project billing/quota were not measured.
 ## Operational configuration
 
 The chat retriever uses Gemini only when every searchable chunk has a cached
-vector for the configured model and dimensions. Otherwise it uses the local
-serving index, configured by `LOCAL_EMBEDDING_MODEL` and currently populated
-with MiniLM vectors. Both retrieval paths constrain stored vectors to the
-selected model; Gemini additionally constrains dimensions. The comparison's
-winning BGE vectors live in the shared embedding cache, not the separate local
-serving index, so MiniLM remains the active local fallback until a BGE index is
-built and verified. Do not mix vectors from different embedding spaces.
+vector for the configured model and dimensions. Otherwise it queries the
+configured `LOCAL_CACHE_EMBEDDING_MODEL` (default `BAAI/bge-small-en-v1.5`)
+against the complete shared cache. If that model cache is incomplete, it uses
+the existing local MiniLM index. Each retrieval path constrains stored vectors
+to its exact model; cached retrieval additionally checks dimensions and
+completeness. Do not mix vectors from different embedding spaces.
 
-An actual local-serving retrieval check (without Gemini calls) returned the
-expected EPFO annual report page 37 for an EPS eligibility query. A PF-transfer
-question ranked an unrelated administrative transfer circular first; an
-EPF-balance/withdrawal question returned general FAQ/contribution passages
-instead of precise evidence. The serving path is operational and model-space
-compatible, but these results confirm relevance gaps beyond the aggregate
-evaluation metrics.
+Live checks of the local cache retrievers (without Gemini calls) returned the
+expected EPFO annual report page 37 for an EPS eligibility query. BGE returned
+the Transfer Claims FAQ for a PF-transfer query and EPFO FAQ passages for
+EPF-balance/withdrawal; the legacy MiniLM index instead ranked an unrelated
+administrative transfer circular first. The balance results still include
+general passages, so relevance gaps remain despite model-space compatibility.
 
 Gemini uses the existing `GEMINI_API_KEY` unless `EMBED_API_KEY` is set. Quotas
 are project/tier dependent; check the actual project limits in

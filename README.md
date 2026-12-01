@@ -118,11 +118,12 @@ checking the Gemini project's current quota and retry window in
 cached; it does not substitute local embeddings for Gemini.
 
 The local model comparison is in [docs/EMBEDDING_MODELS.md](docs/EMBEDDING_MODELS.md).
-The retrieval evaluation found BGE best among the two locally evaluated models,
-but the active local serving index remains the configured MiniLM model; rebuild
-and validate a BGE serving index before changing that configuration. Chat
-filters stored vectors by exact model identity, and Gemini retrieval also
-requires matching dimensions and a complete cache.
+The retrieval evaluation found BGE best among the two locally evaluated models.
+Chat tries the configured `LOCAL_CACHE_EMBEDDING_MODEL` (BGE by default)
+against its complete shared cache, then falls back to the existing configured
+MiniLM serving index if that cache is incomplete. Both paths filter stored
+vectors by exact model identity; cached retrieval also requires matching
+dimensions and a complete cache.
 
 PostgreSQL integration tests use a real, disposable PostgreSQL database with
 pgvector. Set `TEST_DATABASE_URL` only to a server/role reserved for testing;

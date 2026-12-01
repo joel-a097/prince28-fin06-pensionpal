@@ -26,6 +26,13 @@ class Retriever(Protocol):
     async def retrieve(self, question: str) -> list[Evidence]: ...
 
 
+class QueryEmbedder(Protocol):
+    model: str
+    dims: int
+
+    async def embed_query(self, text: str) -> list[float]: ...
+
+
 @dataclass(frozen=True)
 class Evidence:
     reference: str
@@ -140,13 +147,13 @@ class LocalDocumentRetriever:
         ]
 
 
-class CachedGeminiRetriever:
-    """Exact cosine search over chunks cached for one Gemini model and dimension."""
+class CachedVectorRetriever:
+    """Exact cosine search over chunks cached for one model and dimension."""
 
     def __init__(
         self,
         sessions: async_sessionmaker[AsyncSession],
-        embedder: GeminiEmbedder,
+        embedder: QueryEmbedder,
         *,
         strategy: str,
         limit: int = 5,
@@ -233,9 +240,9 @@ class FallbackRetriever:
                     self._primary_disabled = True
                     logger.warning(
                         "Gemini retrieval disabled after HTTP 429; "
-                        "using local index until restart"
+                        "using local retrieval until restart"
                     )
                 logger.warning(
-                    "Gemini retrieval unavailable; using local index: %s", error
+                    "Gemini retrieval unavailable; using local retrieval: %s", error
                 )
         return await self.fallback.retrieve(question)

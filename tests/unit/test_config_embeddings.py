@@ -47,3 +47,11 @@ def test_legacy_embedding_environment_names_remain_supported(monkeypatch):
 
     assert settings.embedding_model == "legacy-embedding-model"
     assert settings.embedding_dimensions == 3072
+
+
+def test_local_cached_retrieval_model_is_configurable(monkeypatch):
+    monkeypatch.setenv("LOCAL_CACHE_EMBEDDING_MODEL", "local-test-model")
+
+    settings = Settings(app_env="ci", _env_file=None)
+
+    assert settings.local_cache_embedding_model == "local-test-model"

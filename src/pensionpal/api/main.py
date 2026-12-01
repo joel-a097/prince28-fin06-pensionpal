@@ -20,7 +20,7 @@ from pensionpal.llm.embeddings import GeminiEmbedder
 from pensionpal.llm.gateway import build_gateway
 from pensionpal.llm.local_embeddings import LocalFastEmbedder
 from pensionpal.services.retrieval import (
-    CachedGeminiRetriever,
+    CachedVectorRetriever,
     FallbackRetriever,
     LocalDocumentRetriever,
 )
@@ -52,6 +52,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             limit=cfg.retrieval_limit,
             max_distance=cfg.retrieval_max_distance,
         )
+        app.state.cache_embedder = LocalFastEmbedder(
+            model=cfg.local_cache_embedding_model,
+            cache_dir=cfg.local_embedding_cache_dir,
+            threads=cfg.local_embedding_threads,
+        )
+        cached_local_retriever = CachedVectorRetriever(
+            app.state.session_factory,
+            app.state.cache_embedder,
+            strategy=cfg.chunk_strategy,
+            limit=cfg.retrieval_limit,
+            max_distance=cfg.retrieval_max_distance,
+        )
         app.state.gemini_embedder = None
         gemini_retriever = None
         if cfg.effective_embedding_api_key:
@@ -63,14 +75,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 base_url=cfg.embedding_base_url,
                 tokens_per_minute=cfg.embedding_tokens_per_minute,
             )
-            gemini_retriever = CachedGeminiRetriever(
+            gemini_retriever = CachedVectorRetriever(
                 app.state.session_factory,
                 app.state.gemini_embedder,
                 strategy=cfg.chunk_strategy,
                 limit=cfg.retrieval_limit,
                 max_distance=cfg.retrieval_max_distance,
             )
-        app.state.retriever = FallbackRetriever(gemini_retriever, local_retriever)
+        local_fallback = FallbackRetriever(cached_local_retriever, local_retriever)
+        app.state.retriever = FallbackRetriever(gemini_retriever, local_fallback)
         app.state.ingest_queue = IngestQueue(cfg.redis_url)
         app.state.worker_task = None
         if cfg.worker_in_api:
@@ -96,6 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.worker_task.cancel()
             await asyncio.gather(app.state.worker_task, return_exceptions=True)
         await app.state.embedder.aclose()
+        await app.state.cache_embedder.aclose()
         if app.state.gemini_embedder is not None:
             await app.state.gemini_embedder.aclose()
         await app.state.gateway.aclose()

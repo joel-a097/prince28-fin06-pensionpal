@@ -20,7 +20,7 @@ from pensionpal.retrieval.evalset import (
     summarise,
 )
 from pensionpal.services.retrieval import (
-    CachedGeminiRetriever,
+    CachedVectorRetriever,
     DocumentRetriever,
     EmbeddingCacheIncomplete,
     FallbackRetriever,
@@ -375,12 +375,56 @@ async def test_incomplete_gemini_cache_is_checked_before_query_embedding():
             raise AssertionError("an incomplete cache must not call Gemini")
 
     embedder = Embedder()
-    retriever = CachedGeminiRetriever(lambda: Session(), embedder, strategy="structure")
+    retriever = CachedVectorRetriever(lambda: Session(), embedder, strategy="structure")
 
     with pytest.raises(EmbeddingCacheIncomplete):
         await retriever.retrieve("question")
 
     assert embedder.query_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_cached_vector_retriever_accepts_local_bge_query_embeddings():
+    chunk = SimpleNamespace(page_no=7, headings=["EPS"], text="Pension eligibility")
+    document = SimpleNamespace(
+        external_id="eps-document",
+        title="EPS Scheme",
+        source_url="https://example.test/eps",
+    )
+
+    class Rows:
+        def all(self):
+            return [(chunk, document, [1.0, 0.0])]
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def scalar(self, _statement):
+            return 1
+
+        async def execute(self, _statement):
+            return Rows()
+
+    class LocalEmbedder:
+        model = "BAAI/bge-small-en-v1.5"
+        dims = 2
+
+        async def embed_query(self, _question):
+            return [1.0, 0.0]
+
+    retriever = CachedVectorRetriever(
+        lambda: Session(), LocalEmbedder(), strategy="structure"
+    )
+
+    evidence = await retriever.retrieve("EPS eligibility")
+
+    assert len(evidence) == 1
+    assert evidence[0].title == "EPS Scheme"
+    assert evidence[0].distance == 0
 
 
 @pytest.mark.asyncio
