@@ -78,3 +78,55 @@ For Windows PowerShell queue, worker, and crash-recovery commands, see
 
 For the PowerShell Redis/worker queue and recovery drill, see
 [docs/QUEUE_WORKER.md](docs/QUEUE_WORKER.md).
+
+## Embeddings and retrieval evaluation
+
+The worker stores model-specific vectors for structure-aware leaf chunks in
+`embedding_cache`, keyed by the chunk text hash, model, and dimensions. Applying
+the normal Alembic migration creates the cache table. When `EMBED_API_KEY` or
+`GEMINI_API_KEY` is configured, new worker-ingested chunks are embedded in paced,
+committed batches; without either key, ingestion still stores chunks and
+continues without cache embeddings. Existing Gemini retrieval and local
+FastEmbed indexes remain available.
+
+Embedding configuration uses `EMBED_MODEL`, `EMBED_DIMS` (768),
+`EMBED_BASE_URL`, `EMBED_API_KEY`, `EMBED_BATCH` (16), and `EMBED_TPM` (25,000).
+`EMBED_API_KEY` is optional and falls back to the existing `GEMINI_API_KEY`.
+Legacy `EMBEDDING_*` variable names remain accepted.
+
+To backfill or compare models, start with a small limit because these commands
+can send paid or quota-limited requests to Gemini:
+
+```powershell
+uv run python scripts/embed_corpus.py --limit 32
+uv run python scripts/embed_corpus.py
+uv run python scripts/compare_embeddings.py gemini-embedding-001 local:BAAI/bge-small-en-v1.5 --show
+uv run python scripts/vector_capacity.py --full-pages 2000
+```
+
+The corpus embedder is restartable: a repeated run skips hashes already cached
+for that model and dimension. The comparison script reads
+`eval/retrieval_set.jsonl`, reports Hit@5 and MRR, and records the model table in
+`NOTES.md`; `vector_capacity.py` scales measured database chunks to the target
+in `docs/CAPACITY.md`. The recorded Gemini backfill is partial (304 of 1,847
+unique texts) because the provider returned HTTP 429 for exhausted quota. Do not
+expect Gemini retrieval to activate until its cache covers all searchable
+chunks; chat falls back to the configured local serving index in the meantime.
+Resume the backfill with `uv run python scripts/embed_corpus.py` only after
+checking the Gemini project's current quota and retry window in
+[AI Studio](https://aistudio.google.com/). The script skips vectors already
+cached; it does not substitute local embeddings for Gemini.
+
+The local model comparison is in [docs/EMBEDDING_MODELS.md](docs/EMBEDDING_MODELS.md).
+The retrieval evaluation found BGE best among the two locally evaluated models.
+Chat tries the configured `LOCAL_CACHE_EMBEDDING_MODEL` (BGE by default)
+against its complete shared cache, then falls back to the existing configured
+MiniLM serving index if that cache is incomplete. Both paths filter stored
+vectors by exact model identity; cached retrieval also requires matching
+dimensions and a complete cache.
+
+PostgreSQL integration tests use a real, disposable PostgreSQL database with
+pgvector. Set `TEST_DATABASE_URL` only to a server/role reserved for testing;
+the test fixture creates and drops a uniquely named database and requires
+`CREATEDB`. Never point it at the application database. Run
+`uv run poe test-integration` when a suitable isolated server is available.

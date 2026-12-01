@@ -41,6 +41,124 @@ Measured offline against the local EPFO corpus (110 source files; 53 parsed, 1,0
 
 <!-- chunks:end -->
 
+## D12 - Embeddings
+
+- Embedding settings: `EMBED_MODEL`, `EMBED_DIMS` (768), `EMBED_BASE_URL`,
+  `EMBED_API_KEY` (falls back to `GEMINI_API_KEY`), `EMBED_BATCH` (16), and
+  `EMBED_TPM` (25,000). Legacy `EMBEDDING_*` names remain supported.
+- Applied migration `d12e8f4a91b6` to the configured PostgreSQL database; the
+  database now reports that revision as head. Upgrade and downgrade SQL also
+  generated successfully offline.
+- The live database initially had 127 documents and 1,230 pages but no rows in
+  the new chunk table. Ran the existing idempotent chunk backfill for the selected
+  `structure` strategy: 107 documents produced 3,230 chunks, including 1,872
+  eligible leaf chunks and 1,847 unique chunk texts.
+- Gemini `gemini-embedding-001` smoke run (`--limit 32`): embedded 32 vectors in
+  2 requests, estimated 12,447 tokens, in 11 seconds. The repeat run embedded 0
+  vectors and made 0 requests; all 32 were cache hits.
+- The initial resumable full Gemini run saved 64 more vectors after the 32-vector
+  smoke test, then stopped on HTTP 429; that run's cache count was 96.
+- On 2026-12-01, resumed the backfill after the database connection recovered.
+  The first attempt ended with `AdminShutdown` during the initial database read,
+  before any embedding request; a fresh connectivity check then succeeded.
+  Thirteen additional batches (208 vectors) committed before Gemini again
+  returned HTTP 429: “You exceeded your current quota, please check your plan
+  and billing details.” Current cache count is 304/1,847; 1,543 texts remain.
+  No further API retries were made.
+- Revalidated all 304 Gemini cache entries against their source-text SHA-256,
+  configured model and 768 dimensions; each vector is finite and unit-normalized.
+  Exactly 1,543 unique texts remain uncached. Cache commits are per batch, and
+  resume only requests missing hashes. The 429 response had no `Retry-After` or
+  Google `RetryInfo` delay, so automatic retries stop rather than repeatedly
+  spending quota. For transient responses, retries honor provider delay guidance
+  and use bounded exponential backoff with jitter.
+- Gemini quota is project/tier dependent. Google documents that quotas can reset
+  daily at midnight Pacific, but that is not a guaranteed retry time for this
+  project's 429. A retry was attempted after the user confirmed quota
+  availability, but the provider still rejected it; check the actual project
+  limits and billing status in AI Studio before resuming.
+  See Google's [Gemini API rate-limit documentation](https://ai.google.dev/gemini-api/docs/rate-limits).
+  A second API key in the same project does not itself increase project quota.
+  Resume command after a legitimate quota window is available:
+  `uv run python scripts/embed_corpus.py`.
+  The ingestion worker honors a provider retry delay in its ARQ defer interval;
+  quota exhaustion with no retry guidance is marked failed instead of
+  automatically retried. Persisted chunks and completed cache batches remain.
+- Evaluated two supported local models over all 1,847 unique chunks and ten
+  questions. `BAAI/bge-small-en-v1.5` achieved Hit@5 56%, MRR 0.39, and 51 ms
+  average query latency; MiniLM achieved Hit@5 44%, MRR 0.30, and 178 ms. The
+  table and ranks are between the markers below. BGE is the winner among these
+  two local models; the Gemini-versus-local comparison remains incomplete due
+  to the provider quota limit.
+- Verified the selected BGE corpus cache with `embed_corpus.py`: 1,847/1,847
+  unique texts cached, zero missing, zero requests, approximately 2.8 MB raw.
+- Both local models missed the EPF-balance/withdrawal question at Hit@5. The
+  unanswerable question's best score was 0.714 for BGE and 0.471 for MiniLM;
+  their lowest answerable scores were 0.775 and 0.610, respectively.
+- Technical issue resolved: `--limit` originally sliced only uncached chunks, so
+  a repeat run could move on to a different prefix. It now selects the same
+  stable corpus prefix before checking the cache; a fake-embedder script test
+  verifies that a repeated limited run reports zero new vectors and requests.
+- PostgreSQL integration tests still require `TEST_DATABASE_URL`, which is not
+  configured; the live migration, chunk backfill, and embedding smoke test were
+  run against the configured database.
+- PostgreSQL diagnostics on this Windows host found PostgreSQL 18 and 19
+  services listening on ports 5432 and 5433. Both require SCRAM authentication,
+  but neither installation has `vector.control` or `vector.dll` for pgvector.
+  The documented `app:app` connection to port 5433 failed authentication.
+  Docker is unavailable. Although a dedicated test database was confirmed
+  available, `TEST_DATABASE_URL` was absent from the process environment and
+  ignored `.env`, so no integration tests ran. The fixture still requires a
+  pgvector-enabled server and test-only `CREATEDB` role; it creates and drops a
+  random database. The application database was not used for integration tests.
+- Serving configuration is Gemini only when the entire selected chunk set has
+  compatible cached vectors; otherwise it tries the configured local cached
+  model (`LOCAL_CACHE_EMBEDDING_MODEL`, BGE by default), then the legacy MiniLM
+  index if the BGE cache is incomplete. Each retriever filters by exact model,
+  and cached retrieval also filters dimensions and verifies cache completeness.
+- Exercised the actual local serving retriever with live queries and no Gemini
+  calls. MiniLM's EPS result was relevant, but it ranked an unrelated transfer
+  circular for PF transfer and general FAQ/contribution passages for balance.
+  BGE cache retrieval returned the expected EPFO annual report (page 37) for
+  EPS, the Transfer Claims FAQ for PF transfer, and EPFO FAQ passages for
+  balance/withdrawal. BGE is now the configured local cache fallback; ranking
+  relevance still requires ongoing evaluation.
+- The first `--show` comparison stopped on a corpus quotation mark that Windows'
+  legacy console encoding could not print. Configured UTF-8/replacement-safe
+  stdout and reran the comparison entirely from cached vectors.
+
+<!-- embeddings:start -->
+| Model @ size | Hit@5 | MRR | Vectors | MB | ms/question | Est. provider embedding cost (INR) | Best score: answerable (median) | unanswerable (max) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| local:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 @ 384 | 44% | 0.30 | 1,847 | 2.8 | 178 | 0.00 | 0.659 | 0.471 |
+| local:BAAI/bge-small-en-v1.5 @ 384 | 56% | 0.39 | 1,847 | 2.8 | 51 | 0.00 | 0.798 | 0.714 |
+
+Rank of the first matching chunk across all cached chunks for each answerable question:
+
+| # | Question | local:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 @ 384 | local:BAAI/bge-small-en-v1.5 @ 384 |
+|---|---|---|---|
+| 1 | How can a member check their EPF balance, and what does EPFO say about | 17 | 16 |
+| 2 | What are the online steps to transfer PF between a previous and curren | 2 | 2 |
+| 3 | What is a UAN and how can a member use it to check their EPF account? | 1 | 1 |
+| 4 | What are the age and service requirements for a monthly EPS superannua | 2 | 2 |
+| 5 | How does the EPS Scheme calculate the monthly pension amount? | 40 | 21 |
+| 6 | Under the EPF Scheme 1952, what rule covers advances for buying or bui | 46 | 3 |
+| 7 | What does EPFO's circular say a member should do about a Member ID wro | 2 | 1 |
+| 8 | If an employer cannot attest a PF claim or the amount remains unsettle | 8 | 17 |
+| 9 | Which form does EPFO identify for an online PF transfer claim, and mus | - | - |
+
+Lowest answerable score for local:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 @ 384: 0.610 - How can a member check their EPF balance, and what does EPFO say about withdrawing PF dues?
+Unanswerable best score for local:sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 @ 384: 0.471 - What is the exact current balance in my private EPFO passbook?
+
+Lowest answerable score for local:BAAI/bge-small-en-v1.5 @ 384: 0.775 - If an employer cannot attest a PF claim or the amount remains unsettled, what resolution routes does EPFO describe?
+Unanswerable best score for local:BAAI/bge-small-en-v1.5 @ 384: 0.714 - What is the exact current balance in my private EPFO passbook?
+
+Question both models missed at Hit@5: How can a member check their EPF balance, and what does EPFO say about withdrawing PF dues?
+
+Selected model: local:BAAI/bge-small-en-v1.5 @ 384 (best Hit@5, then MRR; ties broken by estimated cost, storage, and query latency).
+API cost uses the configured per-million-token estimate; confirm model-specific vendor pricing before deployment. Local rows exclude compute costs.
+<!-- embeddings:end -->
+
 #### PF transfer question comparison
 
 For “How do I transfer PF from my old employer to the new one?”, the FAQ source is `faq-transfer-claim-f1982656.pdf`. Fixed produced a 400-token chunk spanning pages 2-6: it contains the Q.5 online steps (log in with UAN/password, use Online Services, choose “One Member – One EPF Account (Transfer Request)”, select an attesting employer and submit the OTP) but also includes Q.4 prerequisites and Q.6/Q.7 material. Structure-aware produced a focused 132-token Q.5 chunk on pages 2-4 with heading path `FREQUENTLY ASKED QUESTIONS > Transfer Claims for Employees > Q.5: What is the process of ONLINE PF transfer?`, followed by a separate page-5 chunk containing Step 6/OTP and neighboring questions. The PDF’s extracted table layout is imperfect in both outputs, but the structure-aware title and tighter question boundary make the procedure easier to retrieve with relevant context.
