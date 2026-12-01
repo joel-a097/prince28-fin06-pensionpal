@@ -16,7 +16,9 @@ import httpx
 from arq import Retry
 from sqlalchemy import and_, func, or_, select, update
 
+from pensionpal.db.chunks import ChunkRepository
 from pensionpal.db.models import Document, IngestItem
+from pensionpal.ingest.chunk import chunk_fixed, chunk_structure
 from pensionpal.ingest.fetch import RETRYABLE, HostGate, Robots, Source, fetch_one
 from pensionpal.ingest.local_indexing import index_local_document
 from pensionpal.ingest.parse import (
@@ -210,6 +212,25 @@ async def process(ctx: dict, item_id: int) -> tuple[str, int]:
             document_external_id = document.external_id
             pages = int(document.metadata_.get("pages", 0))
             note = document.metadata_.get("extract") or {}
+
+    strategy = getattr(ctx["settings"], "chunk_strategy", "structure")
+    max_tokens = getattr(ctx["settings"], "chunk_tokens", 400)
+    overlap_tokens = getattr(ctx["settings"], "chunk_overlap", 60)
+    async with ctx["sessionmaker"]() as session, session.begin():
+        repository = ChunkRepository(session)
+        if not await repository.exists(doc_id, strategy):
+            page_rows = await repository.pages(doc_id)
+            if strategy == "fixed":
+                chunks = chunk_fixed(
+                    page_rows,
+                    max_tokens=max_tokens,
+                    overlap_tokens=overlap_tokens,
+                )
+            elif strategy == "structure":
+                chunks = chunk_structure(page_rows, max_tokens=max_tokens)
+            else:
+                raise ValueError(f"unknown chunking strategy: {strategy}")
+            await repository.replace(doc_id, strategy, chunks)
 
     embedder = ctx.get("embedder")
     if embedder is not None and embedder.configured:

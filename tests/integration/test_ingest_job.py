@@ -9,7 +9,7 @@ import pytest
 from arq import Retry
 from sqlalchemy import select
 
-from pensionpal.db.models import Document, IngestItem, IngestJob
+from pensionpal.db.models import Chunk, Document, IngestItem, IngestJob
 from pensionpal.db.session import make_engine, make_sessionmaker
 from pensionpal.workers.ingest import ingest_document, process
 
@@ -64,6 +64,63 @@ async def test_worker_parses_and_persists_manifest_file(database_url, tmp_path):
     assert item.status == "done"
     assert item.attempts == 1
     assert item.pages >= 1
+    async with sessionmaker() as session:
+        document = await session.scalar(
+            select(Document).where(
+                Document.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+            )
+        )
+        chunks = list(
+            await session.scalars(select(Chunk).where(Chunk.document_id == document.id))
+        )
+    assert chunks
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_worker_stores_chunks_before_failed_extraction(
+    database_url, tmp_path, monkeypatch
+):
+    from pensionpal.llm.extract import Extraction
+
+    path = tmp_path / "extract-failure.md"
+    path.write_text("# Transfer\n\nThis parsed text must still be chunked.")
+    engine, sessionmaker, settings = context(database_url)
+    item_id, _ = await queued_item(sessionmaker, path)
+
+    async def fail_extraction(*_args, **_kwargs):
+        return Extraction(record=None, errors=["invalid metadata"])
+
+    monkeypatch.setattr("pensionpal.workers.ingest.extract", fail_extraction)
+    async with httpx.AsyncClient() as client:
+        result = await ingest_document(
+            {
+                "settings": settings,
+                "sessionmaker": sessionmaker,
+                "http": client,
+                "paced_gateway": object(),
+                "extract": {
+                    "version": "v1",
+                    "chars": 1000,
+                    "schema": object,
+                    "prompt": "extract",
+                },
+            },
+            item_id,
+        )
+    async with sessionmaker() as session:
+        item = await session.get(IngestItem, item_id)
+        document = await session.scalar(
+            select(Document).where(
+                Document.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+            )
+        )
+        chunks = list(
+            await session.scalars(select(Chunk).where(Chunk.document_id == document.id))
+        )
+    assert result == "failed"
+    assert "extract: invalid metadata" in item.error
+    assert chunks
     await engine.dispose()
 
 
@@ -132,8 +189,22 @@ async def test_concurrent_same_content_does_not_duplicate_document(
                 )
             )
         )
+        assert len(docs) == 1
+        chunks = list(
+            await session.scalars(
+                select(Chunk).where(
+                    Chunk.document_id == docs[0].id,
+                    Chunk.strategy == "structure",
+                )
+            )
+        )
     assert sorted(result[0] for result in results) == ["done", "skipped"]
-    assert len(docs) == 1
+    assert chunks
+    assert len({chunk.ordinal for chunk in chunks}) == len(chunks)
+    parent_ids = {chunk.id for chunk in chunks if chunk.kind == "parent"}
+    assert all(
+        chunk.parent_id in parent_ids for chunk in chunks if chunk.parent_id is not None
+    )
     await engine.dispose()
 
 
