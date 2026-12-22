@@ -2,7 +2,15 @@ import httpx
 import pytest
 
 from pensionpal.ingest.fetch import USER_AGENT
-from pensionpal.workers.ingest import Pace, Permanent, get_file, plan
+from pensionpal.llm.embeddings import EmbeddingError
+from pensionpal.workers.ingest import (
+    Pace,
+    Permanent,
+    _permanent_embedding_error,
+    _retry_defer,
+    get_file,
+    plan,
+)
 from pensionpal.workers.main import make_worker_http_client
 
 
@@ -30,6 +38,22 @@ def test_plan_filters_source_and_deduplicates_hashes():
 def test_plan_applies_limit_after_filtering():
     records = [record(str(number), str(number) * 64) for number in range(1, 4)]
     assert len(plan(records, set(), limit=2)) == 2
+
+
+def test_embedding_quota_without_retry_window_is_not_retried():
+    error = EmbeddingError("quota exhausted", status=429)
+    error.quota_exhausted = True
+
+    assert _permanent_embedding_error(error)
+    assert not _permanent_embedding_error(EmbeddingError("rate limited", status=429))
+
+
+def test_worker_retry_respects_provider_retry_after():
+    error = EmbeddingError("rate limited", status=429)
+    error.retry_after = 90.2
+
+    assert _retry_defer(error, attempt=1) == 91
+    assert _retry_defer(RuntimeError("temporary"), attempt=2) == 60
 
 
 @pytest.mark.asyncio

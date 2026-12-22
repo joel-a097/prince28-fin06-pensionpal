@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from pensionpal.db.url import to_asyncpg_url
@@ -27,11 +27,35 @@ class Settings(BaseSettings):
     )
     llm_fallback_base_url: str = "https://api.groq.com/openai/v1"
     llm_timeout_seconds: float = 30.0
-    embedding_model: str = "gemini-embedding-001"
-    embedding_batch_size: int = 32
+    embedding_model: str = Field(
+        default="gemini-embedding-001",
+        validation_alias=AliasChoices("EMBED_MODEL", "EMBEDDING_MODEL"),
+    )
+    embedding_dimensions: int = Field(
+        default=768,
+        validation_alias=AliasChoices("EMBED_DIMS", "EMBEDDING_DIMENSIONS"),
+    )
+    embedding_base_url: str = Field(
+        default="https://generativelanguage.googleapis.com/v1beta",
+        validation_alias=AliasChoices("EMBED_BASE_URL", "EMBEDDING_BASE_URL"),
+    )
+    embedding_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("EMBED_API_KEY", "EMBEDDING_API_KEY"),
+    )
+    embedding_batch_size: int = Field(
+        default=16,
+        validation_alias=AliasChoices("EMBED_BATCH", "EMBEDDING_BATCH_SIZE"),
+    )
+    embedding_tokens_per_minute: int = Field(
+        default=25000,
+        validation_alias=AliasChoices("EMBED_TPM", "EMBEDDING_TOKENS_PER_MINUTE"),
+    )
+    embedding_usd_per_million_tokens: float = 0.20
     local_embedding_model: str = (
         "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     )
+    local_cache_embedding_model: str = "BAAI/bge-small-en-v1.5"
     local_embedding_cache_dir: Path = Path.home() / ".cache" / "pensionpal-fastembed"
     local_embedding_threads: int = 2
     local_embedding_token_limit: int = 120
@@ -60,7 +84,12 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
+
+    @property
+    def effective_embedding_api_key(self) -> str:
+        return self.embedding_api_key or self.gemini_api_key
 
     @field_validator("database_url", mode="before")
     @classmethod
@@ -72,6 +101,24 @@ class Settings(BaseSettings):
     def _positive_chunk_tokens(cls, value: int) -> int:
         if value < 1:
             raise ValueError("chunk_tokens must be positive")
+        return value
+
+    @field_validator(
+        "embedding_dimensions",
+        "embedding_batch_size",
+        "embedding_tokens_per_minute",
+    )
+    @classmethod
+    def _positive_embedding_settings(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("embedding settings must be positive")
+        return value
+
+    @field_validator("embedding_usd_per_million_tokens")
+    @classmethod
+    def _non_negative_embedding_price(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError("embedding price cannot be negative")
         return value
 
     @model_validator(mode="after")

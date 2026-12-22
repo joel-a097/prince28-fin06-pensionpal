@@ -15,6 +15,7 @@ from pensionpal.config import get_settings
 from pensionpal.db.llm_calls import make_recorder
 from pensionpal.db.models import IngestItem
 from pensionpal.db.session import make_engine, make_sessionmaker
+from pensionpal.ingest.embed import build_embedder
 from pensionpal.ingest.fetch import make_client
 from pensionpal.llm.doc_meta import DocMeta
 from pensionpal.llm.gateway import build_gateway
@@ -48,6 +49,7 @@ async def startup(ctx: dict) -> None:
         cache_dir=cfg.local_embedding_cache_dir,
         threads=cfg.local_embedding_threads,
     )
+    ctx["cache_embedder"] = build_embedder(cfg)
     ctx["paced_gateway"] = PacedGateway(ctx["gateway"], ctx["pace"])
     ctx["extract"] = None
     if cfg.ingest_extract_enabled and (cfg.gemini_api_key or cfg.groq_api_key):
@@ -109,6 +111,8 @@ async def startup(ctx: dict) -> None:
 async def shutdown(ctx: dict) -> None:
     await ctx["http"].aclose()
     await ctx["embedder"].aclose()
+    if ctx.get("cache_embedder") is not None:
+        await ctx["cache_embedder"].aclose()
     await ctx["gateway"].aclose()
     await ctx["engine"].dispose()
 

@@ -9,8 +9,9 @@ import pytest
 from arq import Retry
 from sqlalchemy import select
 
-from pensionpal.db.models import Chunk, Document, IngestItem, IngestJob
+from pensionpal.db.models import Chunk, Document, EmbeddingCache, IngestItem, IngestJob
 from pensionpal.db.session import make_engine, make_sessionmaker
+from pensionpal.ingest.embed import FakeEmbedder
 from pensionpal.workers.ingest import ingest_document, process
 
 
@@ -51,13 +52,19 @@ async def test_worker_parses_and_persists_manifest_file(database_url, tmp_path):
     engine, sessionmaker, settings = context(database_url)
     item_id, _ = await queued_item(sessionmaker, path)
     async with httpx.AsyncClient() as client:
+        cache_embedder = FakeEmbedder(model="worker-test", dims=8)
         ctx = {
             "settings": settings,
             "sessionmaker": sessionmaker,
             "http": client,
             "extract": None,
+            "cache_embedder": cache_embedder,
         }
         result = await ingest_document(ctx, item_id)
+        requests_after_first = cache_embedder.calls
+        repeated = await process(ctx, item_id)
+        assert repeated[0] == "skipped"
+        assert cache_embedder.calls == requests_after_first
     async with sessionmaker() as session:
         item = await session.get(IngestItem, item_id)
     assert result == "done"
@@ -73,7 +80,16 @@ async def test_worker_parses_and_persists_manifest_file(database_url, tmp_path):
         chunks = list(
             await session.scalars(select(Chunk).where(Chunk.document_id == document.id))
         )
+        cache_rows = list(
+            await session.scalars(
+                select(EmbeddingCache).where(EmbeddingCache.model == "worker-test")
+            )
+        )
     assert chunks
+    assert cache_rows
+    assert len({chunk.sha256 for chunk in chunks if chunk.kind != "parent"}) == len(
+        cache_rows
+    )
     await engine.dispose()
 
 
