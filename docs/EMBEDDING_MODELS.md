@@ -72,3 +72,39 @@ The script writes measured results between the stable embedding markers in
 `gemini-embedding-001`; until its cache is complete and query embeddings can be
 generated, its row remains an incomplete/failed comparison rather than a
 substitute-model result.
+
+## Day 13 ? pgvector search
+
+`GET /v1/search?query=...` uses only `BAAI/bge-small-en-v1.5` at 384 dimensions
+and accepts optional `doc_type`, `year`, `topic`, and `benefit` filters. Year
+matches `published_on` or extracted document date metadata; topic and benefit
+match extracted document metadata. Its
+`bge_search_vectors` table is a dimension-specific projection of existing
+`embedding_cache` rows and has a cosine HNSW index. Search query vectors are
+generated locally by the same BGE model; Gemini is not used by this endpoint.
+The ingestion worker reuses matching BGE cache rows and idempotently adds new
+vectors to the projection.
+
+Apply the additive Alembic migration before serving search. Use
+`scripts/index_bge_cache.py` to project already-cached vectors in committed
+batches; it makes no embedding requests. Exact-vs-HNSW evaluation is available
+in `eval/index_bench.py`, which compares the same query vectors and candidates,
+reports Recall@10 against exact top-k, query latency across `ef_search` values,
+and measured table/index storage. It compares three settings by default:
+`ef_search=40`, `100`, and `200`.
+
+The first isolated full-corpus run used 1,872 chunks, 1,847 unique BGE cache
+vectors, and the ten-question retrieval set on PostgreSQL 17.12 + pgvector
+0.8.7. PostgreSQL confirmed that the HNSW index was used. Exact search averaged
+6.92 ms. HNSW mean Recall@10 vs exact was 99% at `ef_search=40` and `100`,
+and 100% at `ef_search=200`; mean latency was 1.84, 1.82, and 4.38 ms,
+respectively. The HNSW index measured 3.77 MB and the projection table 3.11 MB.
+Labeled source-location Hit@10 was 55.6%, MRR@10 0.37, Precision@10 6.7%,
+Recall@10 50.0%, and NDCG@10 0.38. These ten-query measurements are specific
+to the test database and are not production performance guarantees. Gemini
+comparison remains pending and these BGE measurements do not substitute for it.
+
+The configured database was subsequently migrated to `e13b9a2c6d40` and
+populated with 1,872 BGE projection rows from the existing 1,847-vector cache.
+Read-only checks confirmed all projected rows have 384 dimensions and unit norm
+within 0.001. No Gemini request was made.

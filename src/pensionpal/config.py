@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     local_embedding_cache_dir: Path = Path.home() / ".cache" / "pensionpal-fastembed"
     local_embedding_threads: int = 2
     local_embedding_token_limit: int = 120
+    vector_search_ef_search: int = Field(
+        default=100,
+        validation_alias=AliasChoices("VECTOR_SEARCH_EF_SEARCH"),
+    )
     chunk_strategy: Literal["fixed", "structure"] = "structure"
     chunk_tokens: int = 400
     chunk_overlap: int = 60
@@ -107,6 +111,7 @@ class Settings(BaseSettings):
         "embedding_dimensions",
         "embedding_batch_size",
         "embedding_tokens_per_minute",
+        "vector_search_ef_search",
     )
     @classmethod
     def _positive_embedding_settings(cls, value: int) -> int:

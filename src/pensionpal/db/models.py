@@ -214,6 +214,34 @@ class EmbeddingCache(Base):
     )
 
 
+class BgeSearchVector(Base):
+    """384-dimensional BGE vectors projected into pgvector for indexed search."""
+
+    __tablename__ = "bge_search_vectors"
+
+    chunk_id: Mapped[int] = mapped_column(
+        ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True
+    )
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE")
+    )
+    embedding: Mapped[list[float]] = mapped_column(Vector(384))
+    indexed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_bge_search_vectors_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+            postgresql_with={"m": 16, "ef_construction": 64},
+        ),
+        Index("ix_bge_search_vectors_document_id", "document_id"),
+    )
+
+
 class ParseFailure(Base):
     """Dead-letter table for raw files the parser could not process."""
 

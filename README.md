@@ -126,6 +126,41 @@ vectors by exact model identity; cached retrieval also requires matching
 dimensions and a complete cache.
 
 PostgreSQL integration tests use a real, disposable PostgreSQL database with
+### BGE vector search (Day 13)
+
+The opt-in `/v1/search` endpoint retrieves structure-aware chunks with the
+384-dimensional `BAAI/bge-small-en-v1.5` model and pgvector cosine distance.
+Call it with `GET /v1/search?query=...`; optional filters are `doc_type`,
+`year`, `topic`, and `benefit`. Year matches `published_on` or extracted
+document date metadata, while topic and benefit match extracted metadata.
+Apply Alembic migrations before using it. To copy already-cached BGE vectors
+into the HNSW projection without embedding again, run:
+
+```powershell
+uv run python scripts/index_bge_cache.py --batch-size 250
+```
+
+The configured database has the Day 13 migration applied and all 1,872
+cache-backed chunk vectors projected. New environments must apply migrations
+and run the cache-only projection command before search results are available.
+
+The projection command reads only the configured database and writes only the
+dedicated `bge_search_vectors` table. Do not point it at a production database
+until its migration and data-load operation are approved. Run exact-vs-HNSW
+benchmarks against an explicitly selected, migrated, isolated database. To
+stage the existing BGE cache into a fresh benchmark database, use:
+
+```powershell
+uv run python scripts/prepare_bge_benchmark.py --target-database-url <isolated-test-database-url>
+uv run python eval/index_bench.py --database-url <isolated-test-database-url> --show
+```
+
+The preparation script reads the configured source database in a read-only
+transaction, verifies cached BGE dimensions and normalization, and requires an
+empty target database named `test_*` or `pensionpal_bench_*`. Measured results
+and limitations are recorded in [docs/CAPACITY.md](docs/CAPACITY.md); the small
+corpus timings are not production capacity guarantees.
+
 pgvector. Set `TEST_DATABASE_URL` only to a server/role reserved for testing;
 the test fixture creates and drops a uniquely named database and requires
 `CREATEDB`. Never point it at the application database. Run

@@ -9,9 +9,17 @@ import pytest
 from arq import Retry
 from sqlalchemy import select
 
-from pensionpal.db.models import Chunk, Document, EmbeddingCache, IngestItem, IngestJob
+from pensionpal.db.models import (
+    BgeSearchVector,
+    Chunk,
+    Document,
+    EmbeddingCache,
+    IngestItem,
+    IngestJob,
+)
 from pensionpal.db.session import make_engine, make_sessionmaker
 from pensionpal.ingest.embed import FakeEmbedder
+from pensionpal.retrieval.vector import BGE_SEARCH_DIMENSIONS, BGE_SEARCH_MODEL
 from pensionpal.workers.ingest import ingest_document, process
 
 
@@ -19,6 +27,18 @@ def context(database_url):
     settings = SimpleNamespace(ingest_max_tries=3, ingest_job_timeout=60)
     engine = make_engine(SimpleNamespace(database_url=database_url))
     return engine, make_sessionmaker(engine), settings
+
+
+class FakeBgeEmbedder:
+    model = BGE_SEARCH_MODEL
+    dims = BGE_SEARCH_DIMENSIONS
+
+    def __init__(self):
+        self.calls = 0
+
+    async def embed_documents(self, texts):
+        self.calls += 1
+        return [[1.0, *([0.0] * (self.dims - 1))] for _ in texts]
 
 
 async def queued_item(sessionmaker, path, *, via="http"):
@@ -53,18 +73,22 @@ async def test_worker_parses_and_persists_manifest_file(database_url, tmp_path):
     item_id, _ = await queued_item(sessionmaker, path)
     async with httpx.AsyncClient() as client:
         cache_embedder = FakeEmbedder(model="worker-test", dims=8)
+        search_embedder = FakeBgeEmbedder()
         ctx = {
             "settings": settings,
             "sessionmaker": sessionmaker,
             "http": client,
             "extract": None,
             "cache_embedder": cache_embedder,
+            "search_embedder": search_embedder,
         }
         result = await ingest_document(ctx, item_id)
         requests_after_first = cache_embedder.calls
+        search_calls_after_first = search_embedder.calls
         repeated = await process(ctx, item_id)
         assert repeated[0] == "skipped"
         assert cache_embedder.calls == requests_after_first
+        assert search_embedder.calls == search_calls_after_first
     async with sessionmaker() as session:
         item = await session.get(IngestItem, item_id)
     assert result == "done"
@@ -85,11 +109,29 @@ async def test_worker_parses_and_persists_manifest_file(database_url, tmp_path):
                 select(EmbeddingCache).where(EmbeddingCache.model == "worker-test")
             )
         )
+        leaf_hashes = {chunk.sha256 for chunk in chunks if chunk.kind != "parent"}
+        bge_rows = list(
+            await session.scalars(
+                select(EmbeddingCache).where(
+                    EmbeddingCache.model == BGE_SEARCH_MODEL,
+                    EmbeddingCache.sha256.in_(leaf_hashes),
+                )
+            )
+        )
+        projected = list(
+            await session.scalars(
+                select(BgeSearchVector).where(
+                    BgeSearchVector.document_id == document.id
+                )
+            )
+        )
     assert chunks
     assert cache_rows
     assert len({chunk.sha256 for chunk in chunks if chunk.kind != "parent"}) == len(
         cache_rows
     )
+    assert len(bge_rows) == len(leaf_hashes)
+    assert len(projected) == len([chunk for chunk in chunks if chunk.kind != "parent"])
     await engine.dispose()
 
 

@@ -32,6 +32,11 @@ from pensionpal.ingest.parse import (
 from pensionpal.ingest.store import lock_document_keys, save_failure, save_parsed
 from pensionpal.llm.embeddings import EmbeddingError
 from pensionpal.llm.extract import document_text, extract, save
+from pensionpal.retrieval.vector import (
+    BGE_SEARCH_DIMENSIONS,
+    BGE_SEARCH_MODEL,
+    project_cached_chunks,
+)
 
 logger = logging.getLogger("pensionpal.worker")
 GITHUB_BLOB = re.compile(r"^https://github\.com/([^/]+/[^/]+)/blob/[^/]+/(.+)$")
@@ -263,6 +268,29 @@ async def process(ctx: dict, item_id: int) -> tuple[str, int]:
         except EmbeddingError as error:
             if _permanent_embedding_error(error):
                 raise Permanent(f"embedding: {error}") from error
+            raise
+
+    search_embedder = ctx.get("search_embedder")
+    if search_embedder is not None:
+        if (
+            search_embedder.model != BGE_SEARCH_MODEL
+            or search_embedder.dims != BGE_SEARCH_DIMENSIONS
+        ):
+            raise Permanent("search index embedder must be the configured BGE model")
+        try:
+            async with ctx["sessionmaker"]() as session:
+                await embed_chunks(
+                    session,
+                    search_embedder,
+                    strategy,
+                    batch_size=getattr(ctx["settings"], "embedding_batch_size", 16),
+                    document_id=doc_id,
+                )
+                await project_cached_chunks(session, document_id=doc_id)
+                await session.commit()
+        except EmbeddingError as error:
+            if _permanent_embedding_error(error):
+                raise Permanent(f"search embedding: {error}") from error
             raise
 
     embedder = ctx.get("embedder")

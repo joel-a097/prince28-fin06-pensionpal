@@ -14,6 +14,7 @@ from pensionpal.db.llm_calls import LlmCallRepository
 from pensionpal.db.repository import DocumentRepository
 from pensionpal.llm.gateway import LLMGateway
 from pensionpal.llm.local_embeddings import LocalFastEmbedder
+from pensionpal.retrieval.retriever import BgeHnswRetriever
 from pensionpal.services.retrieval import Retriever
 
 
@@ -38,6 +39,16 @@ async def get_embedder(request: Request) -> LocalFastEmbedder:
 
 async def get_retriever(request: Request) -> Retriever:
     return request.app.state.retriever
+
+
+async def get_search_retriever(request: Request) -> BgeHnswRetriever:
+    retriever = request.app.state.search_retriever
+    if retriever is None:
+        raise HTTPException(
+            status_code=503,
+            detail="BGE vector search is unavailable for the configured model.",
+        )
+    return retriever
 
 
 async def get_usage_repo(
@@ -89,6 +100,7 @@ async def require_admin(
 GatewayDep = Annotated[LLMGateway, Depends(get_gateway)]
 EmbedderDep = Annotated[LocalFastEmbedder, Depends(get_embedder)]
 RetrieverDep = Annotated[Retriever, Depends(get_retriever)]
+SearchRetrieverDep = Annotated[BgeHnswRetriever, Depends(get_search_retriever)]
 UsageDep = Annotated[LlmCallRepository, Depends(get_usage_repo)]
 IngestRepoDep = Annotated[IngestRepository, Depends(get_ingest_repo)]
 QueueDep = Annotated[object, Depends(get_queue)]

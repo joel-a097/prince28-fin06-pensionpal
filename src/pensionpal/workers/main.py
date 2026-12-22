@@ -21,6 +21,7 @@ from pensionpal.llm.doc_meta import DocMeta
 from pensionpal.llm.gateway import build_gateway
 from pensionpal.llm.local_embeddings import LocalFastEmbedder
 from pensionpal.llm.prompts import latest
+from pensionpal.retrieval.vector import BGE_SEARCH_MODEL
 from pensionpal.workers.ingest import Pace, PacedGateway, ingest_document
 
 logger = logging.getLogger("pensionpal.worker")
@@ -48,6 +49,15 @@ async def startup(ctx: dict) -> None:
         model=cfg.local_embedding_model,
         cache_dir=cfg.local_embedding_cache_dir,
         threads=cfg.local_embedding_threads,
+    )
+    ctx["search_embedder"] = (
+        LocalFastEmbedder(
+            model=cfg.local_cache_embedding_model,
+            cache_dir=cfg.local_embedding_cache_dir,
+            threads=cfg.local_embedding_threads,
+        )
+        if cfg.local_cache_embedding_model == BGE_SEARCH_MODEL
+        else None
     )
     ctx["cache_embedder"] = build_embedder(cfg)
     ctx["paced_gateway"] = PacedGateway(ctx["gateway"], ctx["pace"])
@@ -111,6 +121,8 @@ async def startup(ctx: dict) -> None:
 async def shutdown(ctx: dict) -> None:
     await ctx["http"].aclose()
     await ctx["embedder"].aclose()
+    if ctx.get("search_embedder") is not None:
+        await ctx["search_embedder"].aclose()
     if ctx.get("cache_embedder") is not None:
         await ctx["cache_embedder"].aclose()
     await ctx["gateway"].aclose()
