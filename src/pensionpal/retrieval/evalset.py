@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -71,40 +73,48 @@ def load_cases(path: Path) -> list[Case]:
     return cases
 
 
-def first_hit(case: Case, results: list[dict[str, Any]]) -> int | None:
-    """Return one-based rank for the first chunk matching any expected source."""
-    for rank, row in enumerate(results, 1):
-        searchable = " ".join(
-            str(row.get(key, "")) for key in ("document", "url", "path")
-        ).casefold()
-        for expected in case.expected:
-            if expected.document.casefold() not in searchable and not (
-                expected.source and expected.source.casefold() in searchable
+def matching_expectations(case: Case, row: Mapping[str, Any]) -> set[int]:
+    """Return labeled source locations represented by a retrieved chunk."""
+    searchable = " ".join(
+        str(row.get(key, "")) for key in ("document", "url", "path")
+    ).casefold()
+    located_text = " ".join(
+        [
+            *(str(value) for value in row.get("headings", [])),
+            str(row.get("text", "")),
+        ]
+    ).casefold()
+    matches = set()
+    for index, expected in enumerate(case.expected):
+        if expected.document.casefold() not in searchable and not (
+            expected.source and expected.source.casefold() in searchable
+        ):
+            continue
+        if expected.page is not None:
+            start = row.get("page_no")
+            end = row.get("page_end", start)
+            if not (
+                isinstance(start, int)
+                and isinstance(end, int)
+                and start <= expected.page <= end
             ):
                 continue
-            if expected.page is None:
-                page_matches = True
-            else:
-                start = row.get("page_no")
-                end = row.get("page_end", start)
-                page_matches = (
-                    isinstance(start, int)
-                    and isinstance(end, int)
-                    and start <= expected.page <= end
-                )
-            if not page_matches:
-                continue
-            if expected.location:
-                located_text = " ".join(
-                    [
-                        *(str(value) for value in row.get("headings", [])),
-                        str(row.get("text", "")),
-                    ]
-                ).casefold()
-                if expected.location.casefold() not in located_text:
-                    continue
-            return rank
-    return None
+        if expected.location and expected.location.casefold() not in located_text:
+            continue
+        matches.add(index)
+    return matches
+
+
+def first_hit(case: Case, results: list[dict[str, Any]]) -> int | None:
+    """Return one-based rank for the first chunk matching any expected source."""
+    return next(
+        (
+            rank
+            for rank, row in enumerate(results, 1)
+            if matching_expectations(case, row)
+        ),
+        None,
+    )
 
 
 def summarise(ranks: list[int | None], k: int) -> dict[str, float]:
@@ -115,4 +125,40 @@ def summarise(ranks: list[int | None], k: int) -> dict[str, float]:
     return {
         "hit": sum(rank is not None and rank <= k for rank in ranks) / len(ranks),
         "mrr": sum(1 / rank if rank is not None else 0 for rank in ranks) / len(ranks),
+    }
+
+
+def relevance_metrics(
+    cases: list[Case], results: list[list[dict[str, Any]]], k: int
+) -> dict[str, float]:
+    """Calculate source-label precision, recall, and NDCG at K."""
+    if k < 1:
+        raise ValueError("k must be positive")
+    if len(cases) != len(results):
+        raise ValueError("each evaluation case must have a ranked result list")
+
+    answerable = [(case, rows) for case, rows in zip(cases, results) if case.answerable]
+    answerable = [(case, rows[:k]) for case, rows in answerable]
+    if not answerable:
+        return {"precision": 0.0, "recall": 0.0, "ndcg": 0.0}
+
+    precision = recall = ndcg = 0.0
+    for case, rows in answerable:
+        matches = [matching_expectations(case, row) for row in rows]
+        precision += sum(bool(found) for found in matches) / k
+        recall += len(set().union(*matches)) / len(case.expected)
+        dcg = sum(
+            1 / math.log2(rank + 1) for rank, found in enumerate(matches, 1) if found
+        )
+        ideal_relevant = min(k, len(case.expected))
+        ideal_dcg = sum(
+            1 / math.log2(rank + 1) for rank in range(1, ideal_relevant + 1)
+        )
+        ndcg += dcg / ideal_dcg if ideal_dcg else 0.0
+
+    count = len(answerable)
+    return {
+        "precision": precision / count,
+        "recall": recall / count,
+        "ndcg": ndcg / count,
     }

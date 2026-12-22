@@ -13,12 +13,15 @@ from pensionpal.api.routes.chat import router as chat_router
 from pensionpal.api.routes.documents import router as documents_router
 from pensionpal.api.routes.health import router as health_router
 from pensionpal.api.routes.ingest import router as ingest_router
+from pensionpal.api.routes.search import router as search_router
 from pensionpal.config import Settings, get_settings
 from pensionpal.db.llm_calls import make_recorder
 from pensionpal.db.session import make_engine, make_sessionmaker
 from pensionpal.llm.embeddings import GeminiEmbedder
 from pensionpal.llm.gateway import build_gateway
 from pensionpal.llm.local_embeddings import LocalFastEmbedder
+from pensionpal.retrieval.retriever import BgeHnswRetriever
+from pensionpal.retrieval.vector import BGE_SEARCH_MODEL
 from pensionpal.services.retrieval import (
     CachedVectorRetriever,
     FallbackRetriever,
@@ -57,6 +60,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             cache_dir=cfg.local_embedding_cache_dir,
             threads=cfg.local_embedding_threads,
         )
+        app.state.search_retriever = None
+        if cfg.local_cache_embedding_model == BGE_SEARCH_MODEL:
+            app.state.search_retriever = BgeHnswRetriever(
+                app.state.session_factory,
+                app.state.cache_embedder,
+                ef_search=cfg.vector_search_ef_search,
+            )
         cached_local_retriever = CachedVectorRetriever(
             app.state.session_factory,
             app.state.cache_embedder,
@@ -131,5 +141,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(documents_router)
     app.include_router(chat_router, prefix="/v1")
     app.include_router(ingest_router, prefix="/v1")
+    app.include_router(search_router)
 
     return app
